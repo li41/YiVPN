@@ -96,6 +96,13 @@ func buildDaemon(cfg *brand.Config, cfgDir string) error {
 		}
 	}
 	daemon, cli := filepath.Join(out, cfg.DaemonExe()), filepath.Join(out, cfg.CLIExe())
+	if signing() {
+		for _, f := range []string{daemon, cli} {
+			if err := signFile(f); err != nil {
+				return err
+			}
+		}
+	}
 
 	step("取得 wintun.dll")
 	wintun, wintunLicense, err := fetchWintun(out)
@@ -123,6 +130,11 @@ func buildDaemon(cfg *brand.Config, cfgDir string) error {
 			return fmt.Errorf("install.extraFiles：找不到 %s", p)
 		}
 		step("加入額外檔案 %s", p)
+		if signing() {
+			if p, err = signedExtra(p, filepath.Join(out, "extras")); err != nil {
+				return err
+			}
+		}
 		extras = append(extras, p)
 	}
 

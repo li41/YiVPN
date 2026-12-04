@@ -54,10 +54,13 @@ func patches(cfg *brand.Config) []patch {
 		{"logpolicy/logpolicy.go", `"tailscaled.exe"`, q(cfg.DaemonExe()), 1},
 
 		// Network adapter: recognize our own, its type ("<id> Tunnel" in
-		// Device Manager) and its fixed GUID.
+		// Device Manager) and its fixed GUID. tsconst's description and GUID
+		// are how netmon (default route, MTU) and netns tell it apart from
+		// the physical adapters, so they must match what tun_windows.go creates.
 		{"net/netmon/state.go", `name == "Tailscale"`, `name == ` + q(id), 1},
 		{"net/tstun/tun_windows.go", `"Tailscale"`, q(id), 1},
-		{"net/tstun/tun_windows.go", `"{37217669-42da-4657-a55b-0d995d328250}"`, q(cfg.AdapterGUID()), 1},
+		{"tsconst/tsconst.go", `"Tailscale Tunnel"`, q(id + " Tunnel"), 1},
+		{"tsconst/tsconst.go", `"{37217669-42da-4657-a55b-0d995d328250}"`, q(cfg.AdapterGUID()), 1},
 		{"net/tshttpproxy/tshttpproxy_windows.go", `"Tailscale"`, q(id), 1},
 		// Captive portal checks skip our own adapter by its name.
 		{"net/captivedetection/captivedetection.go", `[]string{"tailscale", `, `[]string{"tailscale", ` + q(strings.ToLower(id)) + `, `, 1},
@@ -76,6 +79,8 @@ func patches(cfg *brand.Config) []patch {
 		// The MagicDNS section in the hosts file.
 		{"net/dns/manager_windows.go", "# Tailscale", "# " + id, 2},
 		{"net/dns/manager_windows.go", "entries for Tailscale.", "entries for " + id + ".", 1},
+		// Temporary file written next to the hosts file (drivers\etc).
+		{"net/dns/manager_windows.go", `"tailscale-hosts.tmp"`, q(strings.ToLower(id) + "-hosts.tmp"), 1},
 
 		// Explorer "Send with ..." menu and a hidden window class.
 		{"util/osshare/filesharingstatus_windows.go", "`*\\shell\\tailscale`", q(`*\shell\` + strings.ToLower(id)), 1},

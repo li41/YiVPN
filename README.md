@@ -40,7 +40,7 @@ Windows 服務「<appID>」（顯示名稱可自訂）→ <appID>-service.exe
    - `dist\<exeName>`：發給使用者的安裝程式，同時也是 GUI 本體（內含改名後的 tailscaled）
    - `dist\latest.json`：自動更新用的版本資訊
 
-`_build\` 是打包時的暫存資料夾（Tailscale 原始碼複本、編譯結果），可以隨時刪掉。
+`_build\` 是打包時的暫存資料夾（Tailscale 原始碼複本、編譯結果、簽好的檔案），可以隨時刪掉。
 
 ### 升級 Tailscale
 
@@ -58,11 +58,18 @@ go mod tidy
 
 不過 Tailscale 在**新的地方**加上「Tailscale」名稱時，打包不會發現。升級後請比對新舊兩版原始碼，確認沒有新增 Windows 看得到的名稱（例如服務、網卡、登錄機碼、檔案路徑、防火牆規則）。
 
-有程式碼簽章憑證的話，打包時一起簽（工具會先簽章再計算 `latest.json` 的 SHA-256）：
+### 程式碼簽章
+
+加上 `-sign`，打包工具會用這個指令簽**每一個**要發出去的 EXE（指令後面會接上檔案路徑）：
 
 ```bash
 build.cmd -sign "signtool sign /a /fd sha256 /tr http://timestamp.digicert.com /td sha256"
 ```
+
+- 會簽：GUI 的 EXE、`<appID>-service.exe`、`<appID>-cli.exe`，以及 `install.extraFiles` 裡還沒簽章的 EXE／DLL（簽的是複本，repo 裡的原檔不變）。已經有簽章的額外檔案保留原本的簽章，`wintun.dll` 也保留 WireGuard 的簽章。都是先簽章，再打包、計算 `latest.json` 的 SHA-256。
+- **只簽 GUI 不夠**：開了 Smart App Control（或 App Control for Business）的電腦，啟動每個 EXE 都會檢查簽章。沒簽章的服務開機時起不來，系統排程執行的更新程式也會被擋，Windows 會跳出「此應用程式一部分已封鎖」的通知。Smart App Control 不接受自簽憑證，要用公開 CA 發的程式碼簽章憑證。
+- 簽好的檔案會留在 `_build\signed\`。下次打包時，tailscaled 沒變就沿用之前簽好的版本，SHA-256 不變，GUI 更新時才不會重啟服務（每次簽章的時間戳記都不同，重簽就會變）。刪掉 `_build\` 之後的第一次發布，服務會在更新時重啟一次。換憑證之後請刪掉 `_build\signed\`。
+- 有設定 `update.signerSubject` 時，一定要加 `-sign`，簽章主體也要相符，否則打包會停下來；不然已安裝的版本會拒絕這次更新。
 
 ### 設定檔對應到 Windows 哪裡
 
@@ -106,7 +113,7 @@ build.cmd -sign "signtool sign /a /fd sha256 /tr http://timestamp.digicert.com /
 ## 限制
 
 - **Tailscale 的安全修補要自己跟上**：tailscaled 不再從 Tailscale 自動更新，官方發布新版時要照「升級 Tailscale」重新打包發布，不然使用者會停在舊版。
-- **沒有官方簽章**：`<appID>-service.exe` 是自己編譯的，沒有 Tailscale 的數位簽章。以 SYSTEM 執行的未簽章程式比較容易被防毒軟體或 SmartScreen 攔下，正式發布建議用自己的程式碼簽章憑證簽 GUI 的 EXE。
+- **沒有官方簽章**：`<appID>-service.exe` 是自己編譯的，沒有 Tailscale 的數位簽章。沒簽章的版本在開了 Smart App Control 的電腦上會被擋（服務起不來、更新失敗），以 SYSTEM 執行的未簽章程式也比較容易被防毒軟體攔下。正式發布請用自己的程式碼簽章憑證加上 `-sign`（見「程式碼簽章」）。
 - **服務本身還是 Tailscale**：登入頁面、管理主控台（`adminConsoleURL`）、MagicDNS 的 `*.ts.net` 網域、服務記錄檔與錯誤訊息的內文，都還是 Tailscale 的名稱。改的是 Windows 上看得到的名稱，不是背後的服務。
 - **CLI 的文字還是 Tailscale**：`<appID>-cli.exe` 就是 `tailscale.exe` 改名，預設連到本產品的服務，但說明與輸出的文字（例如「Tailscale is stopped」）沒有改。用法跟官方一樣，例如 `<appID>-cli status`。安裝時把安裝資料夾加進系統 PATH，解除安裝時移除；已經開著的命令提示字元要重開才看得到。
 - 舊版官方 tailscaled 留下的 `C:\ProgramData\Tailscale` 不會刪除（登入狀態已複製過去）。
@@ -120,6 +127,7 @@ branding.jsonc           品牌設定（使用者編輯）
 assets/                  預設圖示（go run ./tools/genicons 產生，可換掉）
 tools/build/             打包工具：讀設定 → 產生資源 → 修補並編譯 tailscaled → 編譯 GUI（→ 簽章）
 tools/build/patch.go     tailscaled 原始碼裡要改名的地方
+tools/build/sign.go      程式碼簽章（-sign）：簽所有 EXE，沿用沒變的簽章
 cmd/tray/                程式進入點：GUI／安裝／解除安裝／更新器
 internal/brand/          設定檔格式與檢查、由 appID 推導的服務名稱等
 internal/brand/res/      打包時寫入的品牌資料（嵌入 EXE）

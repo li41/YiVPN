@@ -10,8 +10,10 @@
 //     patch.go), and bundles it with wintun.dll into internal/tsdeploy/bundle;
 //  3. writes cmd/tray/rsrc_windows_<arch>.syso with the EXE icon, version info
 //     (FileDescription, ProductName, CompanyName...) and manifest;
-//  4. runs go build with -o dist/<exeName> (and signs it if -sign is given);
+//  4. runs go build with -o dist/<exeName>;
 //  5. writes dist/latest.json for the GUI self-updater.
+//
+// With -sign, every EXE is signed before it is bundled or hashed (see sign.go).
 package main
 
 import (
@@ -26,10 +28,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 
 	"github.com/tc-hib/winres"
 	"github.com/tc-hib/winres/version"
+	"tailscale.com/util/winutil/authenticode"
 	"tsgui/internal/brand"
 	"tsgui/internal/update"
 )
@@ -38,7 +40,7 @@ var (
 	configPath = flag.String("config", "branding.jsonc", "branding config file")
 	arch       = flag.String("arch", "amd64", "target architecture: amd64 or arm64")
 	outDir     = flag.String("out", "dist", "output directory")
-	signCmd    = flag.String("sign", "", `code-signing command; the EXE path is appended, e.g. -sign "signtool sign /a /fd sha256 /tr http://timestamp.digicert.com /td sha256"`)
+	signCmd    = flag.String("sign", "", `code-signing command, run for every EXE with its path appended, e.g. -sign "signtool sign /a /fd sha256 /tr http://timestamp.digicert.com /td sha256"`)
 )
 
 const (
@@ -57,6 +59,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("設定檔錯誤：\n%v", err)
 	}
+	if cfg.Update.SignerSubject != "" && !signing() {
+		log.Fatalf("update.signerSubject 有設定，但沒有加 -sign：已安裝的版本會拒絕未簽章的更新")
+	}
 	cfgDir := filepath.Dir(*configPath)
 
 	step("寫入品牌資料 %s", genDir)
@@ -71,17 +76,24 @@ func main() {
 	exe := filepath.Join(*outDir, cfg.ExeName)
 	step("編譯 %s", exe)
 	must(os.MkdirAll(*outDir, 0o755))
+	// go build leaves an up-to-date EXE alone, and the one there may already
+	// be signed.
+	if err := os.Remove(exe); err != nil && !os.IsNotExist(err) {
+		log.Fatal(err)
+	}
 	cmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-H windowsgui -s -w", "-o", exe, "./"+mainPkg)
 	cmd.Env = append(os.Environ(), "GOOS=windows", "GOARCH="+*arch, "CGO_ENABLED=0")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	must(cmd.Run())
 
-	if *signCmd != "" {
-		step("簽章 %s", exe)
-		sign := exec.Command("cmd.exe")
-		sign.SysProcAttr = &syscall.SysProcAttr{CmdLine: fmt.Sprintf(`/c %s "%s"`, *signCmd, exe)}
-		sign.Stdout, sign.Stderr = os.Stdout, os.Stderr
-		must(sign.Run())
+	if signing() {
+		must(signFile(exe))
+		if s := cfg.Update.SignerSubject; s != "" {
+			step("確認簽章主體是 %s", s)
+			if err := authenticode.Verify(exe, s); err != nil {
+				log.Fatalf("%s 的簽章跟 update.signerSubject 不符，已安裝的版本會拒絕這個更新：%v", exe, err)
+			}
+		}
 	}
 
 	step("寫入更新資訊 %s", filepath.Join(*outDir, update.ManifestName))
