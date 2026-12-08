@@ -17,6 +17,19 @@ func TestLoadShippedConfig(t *testing.T) {
 	}
 }
 
+func TestIncludeCLI(t *testing.T) {
+	no, yes := false, true
+	for _, tc := range []struct {
+		cli  *bool
+		want bool
+	}{{nil, true}, {&yes, true}, {&no, false}} {
+		c := &Config{Tailscale: Tailscale{CLI: tc.cli}}
+		if got := c.IncludeCLI(); got != tc.want {
+			t.Errorf("cli %v: IncludeCLI() = %v, want %v", tc.cli, got, tc.want)
+		}
+	}
+}
+
 func TestValidate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "b.jsonc")
 	os.WriteFile(path, []byte(`{

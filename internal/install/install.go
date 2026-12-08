@@ -11,10 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -101,10 +103,32 @@ func deployBundle(c *brand.Config) error {
 		return err
 	}
 	unblockOfficialUpdater()
+	removeUnbundledCLI(c)
 	return errors.Join(
 		tsdeploy.Deploy(Dir(c), serviceSettings(c), log.Printf),
 		tsdeploy.DeployExtras(Dir(c), log.Printf),
 	)
+}
+
+// removeUnbundledCLI deletes the CLI an earlier version installed when this
+// one is built without it (branding tailscale.cli false), so antivirus that
+// quarantines it stops finding it.
+func removeUnbundledCLI(c *brand.Config) {
+	name := c.CLIExe()
+	if tsdeploy.BundledVersion() == "" { // a plain go build: nothing is known about the bundle
+		return
+	}
+	if slices.ContainsFunc(tsdeploy.ExtraFiles(), func(n string) bool { return strings.EqualFold(n, name) }) {
+		return
+	}
+	p := filepath.Join(Dir(c), name)
+	for _, f := range []string{p, p + ".old", p + ".new"} {
+		if err := os.Remove(f); err == nil {
+			log.Printf("removed %s (not in this version)", f)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("remove %s: %v", f, err)
+		}
+	}
 }
 
 // Setup runs when the user starts the downloaded EXE. It elevates once and

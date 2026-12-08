@@ -57,7 +57,14 @@ type Install struct {
 
 type Tailscale struct {
 	AdminConsoleURL string `json:"adminConsoleURL"`
+	// CLI says whether <appID>-cli.exe is built and installed. Unset means
+	// true. Some antivirus (Trend Micro's machine learning) quarantines the
+	// unsigned CLI, so it can be left out; the GUI and service don't use it.
+	CLI *bool `json:"cli,omitempty"`
 }
+
+// IncludeCLI reports whether the CLI is built and installed (tailscale.cli).
+func (c *Config) IncludeCLI() bool { return c.Tailscale.CLI == nil || *c.Tailscale.CLI }
 
 type Update struct {
 	BaseURL       string `json:"baseURL"`

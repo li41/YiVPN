@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"tailscale.com/util/winutil/authenticode"
@@ -42,9 +43,10 @@ type bundleFile struct {
 	SHA256 string `json:"sha256"`
 }
 
-// buildDaemon builds the rebranded tailscaled and CLI from the tailscale.com
-// version in go.mod and writes them, wintun.dll, the license notices and
-// install.extraFiles into internal/tsdeploy/bundle, which the GUI EXE embeds.
+// buildDaemon builds the rebranded tailscaled and CLI (unless tailscale.cli
+// is false) from the tailscale.com version in go.mod and writes them,
+// wintun.dll, the license notices and install.extraFiles into
+// internal/tsdeploy/bundle, which the GUI EXE embeds.
 func buildDaemon(cfg *brand.Config, cfgDir string) error {
 	tsDir, tsVer, err := tailscaleModule()
 	if err != nil {
@@ -69,12 +71,16 @@ func buildDaemon(cfg *brand.Config, cfgDir string) error {
 	if err := addSources(src); err != nil {
 		return err
 	}
-	cmds := []struct {
+	type command struct {
 		pkg, exe, description string
-	}{
-		{"tailscaled", cfg.DaemonExe(), cfg.Install.ServiceDisplayName},
-		{"tailscale", cfg.CLIExe(), cfg.ProductName + " CLI"},
 	}
+	cmds := []command{{"tailscaled", cfg.DaemonExe(), cfg.Install.ServiceDisplayName}}
+	if cfg.IncludeCLI() {
+		cmds = append(cmds, command{"tailscale", cfg.CLIExe(), cfg.ProductName + " CLI"})
+	} else {
+		step("tailscale.cli 是 false：不編譯、不打包 %s", cfg.CLIExe())
+	}
+	var built []string
 	for _, c := range cmds {
 		exe := filepath.Join(out, c.exe)
 		step("編譯 %s", exe)
@@ -94,15 +100,16 @@ func buildDaemon(cfg *brand.Config, cfgDir string) error {
 		if err := goBuild(src, "./cmd/"+c.pkg, exe, tsVer); err != nil {
 			return err
 		}
+		built = append(built, exe)
 	}
-	daemon, cli := filepath.Join(out, cfg.DaemonExe()), filepath.Join(out, cfg.CLIExe())
 	if signing() {
-		for _, f := range []string{daemon, cli} {
+		for _, f := range built {
 			if err := signFile(f); err != nil {
 				return err
 			}
 		}
 	}
+	daemon := built[0]
 
 	step("取得 wintun.dll")
 	wintun, wintunLicense, err := fetchWintun(out)
@@ -115,7 +122,11 @@ func buildDaemon(cfg *brand.Config, cfgDir string) error {
 		return err
 	}
 	notices := filepath.Join(out, "THIRD-PARTY-NOTICES.txt")
-	text := cfg.DaemonExe() + " and " + cfg.CLIExe() + " are built from Tailscale " + tsVer + " (https://github.com/tailscale/tailscale).\r\n\r\n" +
+	names := cfg.DaemonExe() + " is"
+	if cfg.IncludeCLI() {
+		names = cfg.DaemonExe() + " and " + cfg.CLIExe() + " are"
+	}
+	text := names + " built from Tailscale " + tsVer + " (https://github.com/tailscale/tailscale).\r\n\r\n" +
 		crlf(tsLicense) + "\r\n\r\n----------------------------------------\r\n\r\n" +
 		"wintun.dll is the unmodified Wintun driver (https://www.wintun.net).\r\n\r\n" + crlf(wintunLicense)
 	if err := os.WriteFile(notices, []byte(text), 0o644); err != nil {
@@ -123,7 +134,7 @@ func buildDaemon(cfg *brand.Config, cfgDir string) error {
 	}
 
 	// Only the service's own files need it stopped to be replaced.
-	extras := []string{cli, notices}
+	extras := append(slices.Clone(built[1:]), notices) // the CLI, if built
 	for _, p := range cfg.Install.ExtraFiles {
 		p = resolve(cfgDir, p)
 		if _, err := os.Stat(p); err != nil {

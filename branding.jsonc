@@ -22,7 +22,7 @@
   "copyright": "Copyright © 2026 Li41TEST",
 
   // 版本號（x.y.z）。GUI 自動更新會拿這個比對新舊。
-  "version": "1.0.4",
+  "version": "1.0.5",
 
   // 圖示（.ico 檔，建議包含 16、24、32、48、256 像素）。路徑相對於本設定檔。
   "icons": {
@@ -58,6 +58,10 @@
   "tailscale": {
     // 選單「Admin console...」開啟的網址。
     "adminConsoleURL": "https://login.tailscale.com/admin/machines",
+    // 要不要編譯並安裝 <appID>-cli.exe（tailscale 指令）。沒寫等於 true。
+    // 沒簽章的 CLI 會被趨勢科技的機器學習當成病毒隔離，所以先關掉；VPN、系統匣、自動更新都用不到它。
+    // 設成 false 時，更新會順便刪掉舊版留下的 CLI。要加回來就改成 true，調高 version 重新打包發布。
+    "cli": false,
   },
 
   // 自動更新（GUI 與內建的 tailscaled 一起，由系統排程執行）。留空 baseURL 則停用。
